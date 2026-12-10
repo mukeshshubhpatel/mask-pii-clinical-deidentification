@@ -1,5 +1,15 @@
 # Mask-PII — Clinical Data De-Identification Tool
 
+## Summary
+
+**The problem:** Health data is valuable for research, but clinical notes and spreadsheets are full of names, IDs, phone numbers and dates that identify patients. Removing them by hand is slow and error-prone. Any single automated method misses things.
+
+**What this project does:** Mask-PII scans text or entire CSV/Excel files and replaces personal identifiers with labelled placeholders (for example `[Name_Anonymized]`). It combines three detectors (pattern rules, spaCy's language model and Microsoft Presidio), so each one catches what the others miss. A simple web page shows the results colour-coded, so non-technical staff can use it.
+
+**Results:** 97% precision, 95% recall and 96% F1, better than any of the three methods alone. Published at IEEE ICHI 2026.
+
+**Built with:** Python, Flask, spaCy, Microsoft Presidio, pandas, HTML/JavaScript.
+
 A full-stack PHI (Protected Health Information) de-identification tool using
 **Microsoft Presidio**, **spaCy NLP**, and **custom regex patterns**. It removes
 names, patient IDs, emails, phone numbers, addresses, dates and HIPAA-protected
