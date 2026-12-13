@@ -7,5 +7,9 @@ pandas>=2.2
 openpyxl>=3.1
 xlrd>=2.0          # reads legacy .xls uploads
 gunicorn>=23.0     # production server (Render)
+# spaCy models, installed with the packages so no separate download step is needed.
+# The app uses en_core_web_lg unless MASKPII_SPACY_MODEL says otherwise (md needs half the RAM).
+en_core_web_lg @ https://github.com/explosion/spacy-models/releases/download/en_core_web_lg-3.8.0/en_core_web_lg-3.8.0-py3-none-any.whl
+en_core_web_md @ https://github.com/explosion/spacy-models/releases/download/en_core_web_md-3.8.0/en_core_web_md-3.8.0-py3-none-any.whl
 # After pip install, run:
 #   python -m spacy download en_core_web_lg

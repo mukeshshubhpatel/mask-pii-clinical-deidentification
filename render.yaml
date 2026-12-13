@@ -1,17 +1,17 @@
 # Render deployment for Mask-PII (Flask API + UI on one service).
+# requirements.txt installs the spaCy models; gunicorn.conf.py sets the port, threads and timeout.
 #
-# Memory needed by the spaCy model (measured with the full test suite):
-#   en_core_web_lg  ~810 MB  most accurate          -> plan: standard (2 GB)
-#   en_core_web_md  ~420 MB  no missed identifiers in tests, masks some clinical codes
-#   en_core_web_sm  ~200 MB  fits the free plan, but misses some names
-# Change MASKPII_SPACY_MODEL (and the plan) together; the build downloads whichever model is set.
+# RAM used by the spaCy model (measured with the full test suite):
+#   en_core_web_lg  ~810 MB  most accurate                                  -> plan: standard (2 GB)
+#   en_core_web_md  ~420 MB  no missed identifiers in tests, masks some clinical codes -> free/starter
+# Change MASKPII_SPACY_MODEL and the plan together.
 services:
   - type: web
     name: mask-pii
     runtime: python
     plan: standard
-    buildCommand: pip install -r requirements.txt && python -m spacy download $MASKPII_SPACY_MODEL
-    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 180
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn main:app
     healthCheckPath: /health
     envVars:
       - key: MASKPII_SPACY_MODEL
