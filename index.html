@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<title>Mask-PII Data De-Anonymizer</title>
+<title>Mask-PII Data De-Identifier</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"/>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=Syne:wght@400;600;800&family=Inter:wght@300;400;500&display=swap" rel="stylesheet"/>
 <style>
@@ -84,6 +84,11 @@
   .btn-primary:hover { opacity:.88; }
   .btn-primary:active { transform:scale(.97); }
   .btn-primary:disabled { opacity:.4; cursor:not-allowed; }
+  .btn-hipaa { width:100%; background:transparent; color:var(--text); font-family:var(--display); font-weight:600; font-size:.85rem; border:1.5px solid var(--accent); padding:10px 12px; border-radius:7px; cursor:pointer; transition:background .2s,color .2s; }
+  .btn-hipaa:hover { background:var(--accent); color:#0b0d11; }
+  .btn-hipaa:disabled { opacity:.4; cursor:not-allowed; }
+  .hint { font-size:.7rem; color:var(--muted); margin-top:8px; line-height:1.5; }
+  .hipaa-checklist { margin-top:16px; padding-top:12px; border-top:1px solid var(--border); font-family:var(--mono); font-size:.74rem; line-height:1.8; color:var(--muted); white-space:pre-wrap; }
   .btn-ghost { background:transparent; color:var(--muted); font-size:.8rem; border:1px solid var(--border); padding:9px 16px; border-radius:7px; cursor:pointer; transition:border-color .2s,color .2s; }
   .btn-ghost:hover { border-color:var(--muted); color:var(--text); }
 
@@ -122,8 +127,8 @@
 
 <header>
   <button class="theme-toggle" id="themeToggle" onclick="toggleTheme()">☀ Light</button>
-  <h1>Mask-PII Data De-Anonymizer</h1>
-  <span class="header-sub">presidio · spaCy · re(ID) · Claude NLP</span>
+  <h1>Mask-PII Data De-Identifier</h1>
+  <span class="header-sub">presidio · spaCy · re(ID)</span>
 </header>
 
 <div class="shell">
@@ -132,6 +137,11 @@
       <div class="section-label">Anonymization Options</div>
       <div class="field-options" id="fieldOptions"></div>
       <p style="font-size:.7rem;color:var(--muted);margin-top:10px;line-height:1.5">✦ No selection = anonymize <em>all</em> fields by default.</p>
+    </div>
+    <div>
+      <div class="section-label">HIPAA Safe Harbor</div>
+      <button class="btn-hipaa" id="hipaaBtn" onclick="hipaaDeidentify()">HIPAA De-identification</button>
+      <p class="hint">Removes all 18 HIPAA Safe Harbor identifiers, ignoring the options above. Output is plain text with placeholders like [Name], [Address], [MRN].</p>
     </div>
     <div>
       <div class="section-label">Performance</div>
@@ -162,7 +172,7 @@
         </div>
         <div class="pipeline-row">
           <span class="pipeline-badge" id="badge-regex">re(ID) regex</span>
-          <span class="pipeline-badge" id="badge-nlp">Claude NLP / spaCy</span>
+          <span class="pipeline-badge" id="badge-nlp">spaCy NLP</span>
           <span class="pipeline-badge" id="badge-merge">presidio merge</span>
         </div>
         <div class="status-bar" id="statusBar"></div>
@@ -171,11 +181,12 @@
 
     <div class="card" id="outputCard" style="display:none">
       <div class="card-header">
-        <span class="card-title">De-Identified Data</span>
+        <span class="card-title" id="outputTitle">De-Identified Data</span>
         <button class="copy-btn" onclick="copyOutput()">Copy</button>
       </div>
       <div class="card-body">
         <div class="output-text" id="outputText"></div>
+        <div class="hipaa-checklist" id="hipaaChecklist" style="display:none"></div>
       </div>
     </div>
   </main>
@@ -193,8 +204,13 @@ const FIELDS = [
   { key:"Age",        color:"var(--c-age)",     cls:"tok-age",     tag:"Age_90Plus_Anonymized" },
 ];
 const FMAP = Object.fromEntries(FIELDS.map(f => [f.key, f]));
-const API = "http://127.0.0.1:5050/deidentify";
-const API_FILE = "http://127.0.0.1:5050/deidentify-file";
+// Served by app.py itself (Render, or http://127.0.0.1:5050/) -> same origin.
+// Opened as a file or from a separate static server -> the local API on port 5050.
+const API_BASE = (location.protocol.startsWith("http") && location.port !== "8080") ? "" : "http://127.0.0.1:5050";
+const API = `${API_BASE}/deidentify`;
+const API_FILE = `${API_BASE}/deidentify-file`;
+const API_HIPAA = `${API_BASE}/deidentify-hipaa`;
+const FALLBACK_WARNING = "⚠ spaCy/Presidio did not load: running regex-only mode. Names and many locations are NOT masked. Check the server console and do not share this output.";
 
 // Build sidebar
 (function() {
@@ -206,96 +222,6 @@ const API_FILE = "http://127.0.0.1:5050/deidentify-file";
     fo.appendChild(lbl);
   });
 })();
-
-// ── LAYER 1: re(ID) — Regex patterns (mirrors presidio PatternRecognizer) ─────
-const REGEX_RULES = [
-  { field:"Patient ID", re:/\b(?:Patient\s+)?([A-Z]{1,3}\d{4,10})\b/g },
-  { field:"Patient ID", re:/\bMRN[-\s]?\d{4,10}\b/gi },
-  { field:"Patient ID", re:/\bID\s*#\s*\d{4,10}\b/gi },
-  { field:"Email",      re:/[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+/g },
-  { field:"Phone",      re:/\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}/g },
-  { field:"Date",       re:/\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}\b/gi },
-  { field:"Date",       re:/\b\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}\b/g },
-  { field:"Address",    re:/\b\d+\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+(?:Street|St|Avenue|Ave|Drive|Dr|Road|Rd|Lane|Ln|Boulevard|Blvd|Court|Ct|Place|Pl|Way|Circle|Cir)\b/g },
-];
-
-function regexPass(text, activeFields) {
-  const spans = [];
-  for (const { field, re } of REGEX_RULES) {
-    if (!activeFields.includes(field)) continue;
-    re.lastIndex = 0;
-    let m;
-    while ((m = re.exec(text)) !== null)
-      spans.push({ start:m.index, end:m.index+m[0].length, field, source:"regex" });
-  }
-  return spans;
-}
-
-// ── LAYER 2: Claude NLP (mirrors spaCy NER + Presidio AnalyzerEngine) ─────────
-async function claudeNLPPass(text, activeFields) {
-  const descs = {
-    "Name":       "Full names of people (first, last, or full name)",
-    "Patient ID": "Patient identifiers like P789012, MRN-001, medical record numbers",
-    "Email":      "Email addresses",
-    "Phone":      "Phone numbers in any format",
-    "Address":    "Street addresses, cities, states, zip codes, or specific locations",
-    "Date":       "Dates related to medical visits, procedures, or events",
-  };
-  const wanted = activeFields.map(f => `- ${f}: ${descs[f]||f}`).join("\n");
-
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method:"POST",
-    headers:{ "Content-Type":"application/json" },
-    body: JSON.stringify({
-      model:"claude-sonnet-4-20250514",
-      max_tokens:1000,
-      system:`You are a clinical NLP de-identification engine that mimics spaCy NER + Microsoft Presidio.
-Identify PHI spans in the given medical text.
-Return ONLY valid JSON with no markdown or explanation:
-{"entities":[{"text":"exact substring from input","type":"field type"}]}
-Rules:
-- "text" must be the exact substring as it appears in the input
-- Only return the requested field types
-- Include every occurrence if a value repeats`,
-      messages:[{ role:"user", content:`Text:\n"""\n${text}\n"""\n\nDetect only:\n${wanted}\n\nReturn JSON only.` }],
-    }),
-  });
-
-  const data = await res.json();
-  const raw = (data.content||[]).map(b=>b.text||"").join("");
-  let parsed;
-  try { parsed = JSON.parse(raw.replace(/```json|```/g,"").trim()); }
-  catch { return []; }
-
-  // Resolve text → char indices by scanning the original text
-  const spans = [];
-  for (const e of (parsed.entities||[])) {
-    if (!e.text || !e.type) continue;
-    let idx = text.indexOf(e.text);
-    while (idx !== -1) {
-      spans.push({ start:idx, end:idx+e.text.length, field:e.type, source:"nlp" });
-      idx = text.indexOf(e.text, idx+1);
-    }
-  }
-  return spans;
-}
-
-// ── LAYER 3: Presidio-style merge — resolve overlaps ─────────────────────────
-function mergeSpans(a, b) {
-  const all = [...a, ...b].sort((x,y) => x.start-y.start || (y.end-y.start)-(x.end-x.start));
-  const out = [];
-  for (const s of all) {
-    if (!out.length) { out.push(s); continue; }
-    const last = out[out.length-1];
-    if (s.start < last.end) {
-      if ((s.end-s.start) > (last.end-last.start) || s.source==="nlp")
-        out[out.length-1] = s;
-    } else {
-      out.push(s);
-    }
-  }
-  return out;
-}
 
 // ── Main pipeline ─────────────────────────────────────────────────────────────
 async function deidentify() {
@@ -328,17 +254,61 @@ async function deidentify() {
       end: h.end,
       field: h.type,
       source: h.source || "presidio",
+      replacement: h.replacement,
     }));
     const normalized = normalizeSpans(spans);
 
-    setBadges(true,true,true);
+    setBadges(true, !data.fallback_mode, !data.fallback_mode);
     renderOutput(text, normalized, data.anonymized_text || "");
     updateMetrics(normalized, data.elapsed_ms ?? 0);
-    showStatus(
-      checked.length ? `Anonymizing: ${checked.join(", ")}` : "No specific fields selected — anonymizing all fields by default.",
-      "info"
-    );
+    if (data.fallback_mode) {
+      showStatus(FALLBACK_WARNING, "error");
+    } else {
+      showStatus(
+        checked.length ? `Anonymizing: ${checked.join(", ")}` : "No specific fields selected — anonymizing all fields by default.",
+        "info"
+      );
+    }
   } catch(err) {
+    showStatus("Error: " + err.message + " — the API is not reachable (locally: .venv\\Scripts\\python.exe app.py)", "error");
+    console.error(err);
+  } finally {
+    setLoading(false);
+  }
+}
+
+// ── HIPAA Safe Harbor mode: every identifier, plain [Category] placeholders, no colours ──
+async function hipaaDeidentify() {
+  const text = document.getElementById("inputText").value;
+  const selectedFile = document.getElementById("uploadFile").files[0];
+
+  if (selectedFile) {
+    await deidentifyFile(selectedFile, [], "hipaa");
+    return;
+  }
+  if (!text.trim()) { showStatus("Please enter some text first.", "warn"); return; }
+
+  setLoading(true);
+  setBadges(false,false,false);
+  try {
+    const res = await fetch(API_HIPAA, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    if (!res.ok) throw new Error(`Server error ${res.status}`);
+    const data = await res.json();
+
+    setOutputMode(true);
+    document.getElementById("outputText").textContent = data.deidentified_text;
+    renderChecklist(data.checklist || []);
+
+    const total = Object.values(data.counts || {}).reduce((a, b) => a + b, 0);
+    updateMetricsFromTotals(total, data.elapsed_ms ?? 0);
+    setBadges(true, !data.fallback_mode, !data.fallback_mode);
+    if (data.fallback_mode) showStatus(FALLBACK_WARNING, "error");
+    else showStatus(`HIPAA Safe Harbor de-identification done: ${total} identifier(s) removed.`, "info");
+  } catch (err) {
     showStatus("Error: " + err.message + " — start backend with .venv\\Scripts\\python.exe app.py", "error");
     console.error(err);
   } finally {
@@ -346,13 +316,32 @@ async function deidentify() {
   }
 }
 
-async function deidentifyFile(file, checked) {
+function renderChecklist(rows) {
+  const el = document.getElementById("hipaaChecklist");
+  const lines = rows.map(r => {
+    const n = String(r.number).padStart(2, " ");
+    const status = !r.applies_to_text ? "n/a (not in text)" : (r.removed ? `${r.removed} removed` : "none found");
+    return `${n}. ${r.category.padEnd(46, " ")} ${status}`;
+  });
+  el.textContent = "HIPAA Safe Harbor checklist (45 CFR 164.514(b)(2))\n" + lines.join("\n");
+  el.style.display = "block";
+}
+
+function setOutputMode(hipaa) {
+  document.getElementById("outputCard").style.display = "block";
+  document.getElementById("outputTitle").textContent =
+    hipaa ? "HIPAA De-identified Data (Safe Harbor)" : "De-Identified Data";
+  document.getElementById("hipaaChecklist").style.display = "none";
+}
+
+async function deidentifyFile(file, checked, mode = "") {
   setLoading(true);
   setBadges(false,false,false);
   try {
     const formData = new FormData();
     formData.append("file", file);
     checked.forEach(field => formData.append("fields", field));
+    if (mode) formData.append("mode", mode);
 
     const res = await fetch(API_FILE, {
       method: "POST",
@@ -387,13 +376,18 @@ async function deidentifyFile(file, checked) {
     const elapsedMs = Number(res.headers.get("X-Elapsed-Ms") || 0);
     const entityTotal = Number(res.headers.get("X-Entity-Total") || 0);
 
-    document.getElementById("outputCard").style.display = "block";
+    setOutputMode(mode === "hipaa");
     document.getElementById("outputText").textContent =
-      `De-identified file generated: ${downloadName}\nRows and columns were processed across the whole sheet/table.`;
+      `De-identified file generated: ${downloadName}\nRows and columns were processed across the whole sheet/table.` +
+      (mode === "hipaa" ? "\nAll HIPAA Safe Harbor identifiers were replaced with plain placeholders such as [Name] and [MRN]." : "");
 
+    const fallback = res.headers.get("X-Fallback-Mode") === "1";
     updateMetricsFromTotals(entityTotal, elapsedMs);
-    setBadges(true,true,true);
-    showStatus(`Done. Download started: ${downloadName}`, "info");
+    setBadges(true, !fallback, !fallback);
+    const textIgnored = document.getElementById("inputText").value.trim()
+      ? " The text box was ignored because a file is selected." : "";
+    if (fallback) showStatus(`Download started: ${downloadName}. ${FALLBACK_WARNING}${textIgnored}`, "error");
+    else showStatus(`Done. Download started: ${downloadName}.${textIgnored}`, "info");
   } catch (err) {
     showStatus("File de-identification failed: " + err.message, "error");
     console.error(err);
@@ -427,7 +421,7 @@ function normalizeSpans(spans) {
 }
 
 function renderOutput(text, spans, fallbackText = "") {
-  document.getElementById("outputCard").style.display = "block";
+  setOutputMode(false);
   const el = document.getElementById("outputText");
   let html = "", cursor = 0;
 
@@ -440,15 +434,8 @@ function renderOutput(text, spans, fallbackText = "") {
     if (s.start < cursor) continue;
     if (s.start > cursor) html += esc(text.slice(cursor, s.start));
     const f = FMAP[s.field] || FMAP["Name"];
-    let label;
-    if (s.field === "Date") {
-      const original = text.slice(s.start, s.end);
-      const yr = original.match(/\d{4}/);
-      const looksDateLike = /[A-Za-z]|[./-]/.test(original);
-      label = (yr && looksDateLike) ? `[Month_Anonymized] [Day_Anonymized], ${yr[0]}` : `[${f.tag}]`;
-    } else {
-      label = `[${f.tag}]`;
-    }
+    // Use the server's own placeholder so the screen matches the API output exactly.
+    const label = s.replacement || `[${f.tag}]`;
     html += `<span class="tok ${f.cls}" data-label="${s.field} · ${s.source}">${esc(label)}</span>`;
     cursor = s.end;
   }
@@ -502,6 +489,7 @@ function setBadges(r,n,m) {
 }
 function setLoading(on) {
   document.getElementById("deidentBtn").disabled=on;
+  document.getElementById("hipaaBtn").disabled=on;
   document.getElementById("spinner").style.display=on?"block":"none";
 }
 function showStatus(msg,type="info") {
@@ -514,6 +502,7 @@ function clearAll() {
   fileInput.value = "";
   document.getElementById("fileName").textContent = "No file selected";
   document.getElementById("outputCard").style.display="none";
+  document.getElementById("hipaaChecklist").style.display="none";
   document.getElementById("statusBar").style.display="none";
   document.getElementById("metricTime").innerHTML="—";
   document.getElementById("metricCount").textContent="—";

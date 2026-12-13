@@ -123,6 +123,58 @@ The app follows HIPAA Safe Harbor for age handling:
 
 ---
 
+## HIPAA Safe Harbor De-identification
+
+The **HIPAA De-identification** button in the left panel removes every identifier covered by the
+HIPAA Safe Harbor method (45 CFR 164.514(b)(2)), whatever fields are ticked. The output is plain
+text with no colour highlighting. Each identifier is replaced by its category in brackets:
+
+```text
+Patient: [Name], [Name]    MRN: [MRN]    DOB: [Date]    Acct: [Account Number]
+Attending: Dr. [Name]    Date of service: [Date]
+She lives at [Address], [Address], PA [ZIP] and can be reached at [Phone] or [Email].
+Meds: Metformin 1000 mg BID. Vitals: BP 148/92, HR 104.
+```
+
+| # | Safe Harbor identifier | Placeholder |
+| --- | --- | --- |
+| 1 | Names | `[Name]` |
+| 2 | Geographic subdivisions smaller than a state | `[Address]`, `[ZIP]` |
+| 3 | Dates (except year) and ages over 89 | `[Date]`, `[Age 90+]` |
+| 4 | Telephone numbers | `[Phone]` |
+| 5 | Fax numbers | `[Fax]` |
+| 6 | Email addresses | `[Email]` |
+| 7 | Social Security numbers | `[SSN]` |
+| 8 | Medical record numbers | `[MRN]` |
+| 9 | Health plan beneficiary numbers | `[Health Plan ID]` |
+| 10 | Account numbers | `[Account Number]` |
+| 11 | Certificate / license numbers | `[License Number]` |
+| 12 | Vehicle identifiers and license plates | `[Vehicle ID]` |
+| 13 | Device identifiers and serial numbers | `[Device ID]` |
+| 14 | Web URLs | `[URL]` |
+| 15 | IP addresses | `[IP Address]` |
+| 16 | Biometric identifiers | not present in text |
+| 17 | Full-face photographs | not present in text |
+| 18 | Any other unique identifying number or code | `[ID]` |
+
+- The kind of ID is read from the label in front of it: `CSN 4410293857` becomes `CSN [Account Number]`
+  and `Medicaid ID: 55128830` becomes `Medicaid ID: [Health Plan ID]`.
+- State abbreviations, ages under 90 and clinical content (drugs, doses, vitals, lab values, ICD codes)
+  are kept, as Safe Harbor allows.
+- Under the output, a checklist shows all 18 categories and how many of each were removed.
+- With a CSV/XLSX file selected, the button downloads `<name>_hipaa_deidentified.csv` (or `.xlsx`).
+
+**API:** `POST /deidentify-hipaa` with `{"text": "..."}` returns `deidentified_text`, `counts` per
+category and the 18-row `checklist`. For files, send `mode=hipaa` to `POST /deidentify-file`.
+
+**Tests:** `python tests/test_hipaa.py` checks that no identifier leaks from 42 synthetic clinical notes
+and that each ID type gets the right placeholder. The rules live in `hipaa.py`.
+
+> Safe Harbor also requires that you have no actual knowledge that the remaining text could identify
+> someone (for example a rare condition in a small town). Review the output before sharing real data.
+
+---
+
 ## API Reference
 
 ### `POST /deidentify`
