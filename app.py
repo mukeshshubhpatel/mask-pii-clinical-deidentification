@@ -46,8 +46,38 @@ except Exception as exc:
     OperatorConfig = None
 
 app = Flask(__name__)
-SPACY_MODEL = os.environ.get("MASKPII_SPACY_MODEL", "en_core_web_lg")
+
+
+def _pick_spacy_model() -> str:
+    """
+    MASKPII_SPACY_MODEL wins if set. Otherwise use the most accurate model that is installed and
+    fits: en_core_web_lg needs ~810 MB of RAM, too much for Render's free plan (512 MB), so on
+    Render (which sets RENDER=true) the default is en_core_web_md (~420 MB).
+    """
+    if os.environ.get("MASKPII_SPACY_MODEL"):
+        return os.environ["MASKPII_SPACY_MODEL"]
+    order = ["en_core_web_md", "en_core_web_sm"] if os.environ.get("RENDER") else \
+            ["en_core_web_lg", "en_core_web_md", "en_core_web_sm"]
+    try:
+        import spacy.util
+        for name in order:
+            if spacy.util.is_package(name):
+                return name
+    except Exception:
+        pass
+    return order[0]
+
+
+SPACY_MODEL = _pick_spacy_model()
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Uploads are capped so a large spreadsheet cannot exhaust a small server (Render free: 512 MB).
+app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MASKPII_MAX_UPLOAD_MB", "5")) * 1024 * 1024
+
+
+@app.errorhandler(413)
+def too_large(_err):
+    limit = app.config["MAX_CONTENT_LENGTH"] // (1024 * 1024)
+    return jsonify({"error": f"File too large: the limit is {limit} MB. Split the file and try again."}), 413
 # Only the local UI may call this API: opened as a file (Origin "null") or served on localhost.
 CORS(app, origins=["null", r"http://localhost(:\d+)?", r"http://127\.0\.0\.1(:\d+)?"],
      expose_headers=["Content-Disposition", "X-Elapsed-Ms", "X-Entity-Total", "X-Fallback-Mode"])
